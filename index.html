@@ -11,13 +11,14 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="vendor/quill.snow.css">
-<link rel="stylesheet" href="app.css?v=4">
+<link rel="stylesheet" href="app.css?v=5">
 <!-- 公開するたびに v の数字を全部そろえて上げる。前の版のファイルと混ざると画面が出なくなるため -->
 <script type="importmap">
 { "imports": {
-  "./editor.js": "./editor.js?v=4",
-  "./images.js": "./images.js?v=4",
-  "./storage.js": "./storage.js?v=4"
+  "./editor.js": "./editor.js?v=5",
+  "./export.js": "./export.js?v=5",
+  "./images.js": "./images.js?v=5",
+  "./storage.js": "./storage.js?v=5"
 } }
 </script>
 </head>
@@ -41,6 +42,12 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>下書き一覧
       </a>
       <span id="status"></span>
+      <button type="button" id="export" popovertarget="export-menu">書き出し</button>
+      <div id="export-menu" popover>
+        <button type="button" data-export="pdf">PDF<small>印刷画面で「PDFに保存」を選びます</small></button>
+        <button type="button" data-export="word">Word<small>.docx ファイル</small></button>
+        <button type="button" data-export="text">TXT<small>文字だけ（画像と装飾なし）</small></button>
+      </div>
     </header>
     <div id="toolbar" role="toolbar" aria-label="書式" aria-controls="body">
       <button type="button" data-format="header" data-value="2" title="Ctrl+Alt+2 / ## と半角スペース">大見出し</button>
@@ -62,6 +69,7 @@
       </button>
     </div>
     <main id="scroller">
+      <h1 id="print-title"></h1>
       <textarea id="title" rows="1" placeholder="タイトル" aria-label="タイトル" enterkeyhint="next"></textarea>
       <div id="body"></div>
     </main>
@@ -115,6 +123,6 @@
 </template>
 
 <script src="vendor/quill.js"></script>
-<script type="module" src="app.js?v=4"></script>
+<script type="module" src="app.js?v=5"></script>
 </body>
 </html>

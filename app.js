@@ -2,6 +2,7 @@
 import {
   addImages, focusTitle, isComposing, onEdit, readDraft, setNotifier, setTitle, settle, showDraft,
 } from './editor.js';
+import { exportText, exportWord, printDraft } from './export.js';
 import { cleanUp, getDraft, listDrafts, newId, saveDraft, setDeleted } from './storage.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -38,8 +39,16 @@ let failed = false;
 let timer = 0;
 let saving = Promise.resolve();
 
+/* タブの名前と、印刷用の題名。PDF のファイル名にもなる */
+function showName() {
+  const title = $('#title').value.trim();
+  document.title = title || '無題';
+  $('#print-title').textContent = title;
+}
+
 function markDirty() {
   if (!current) return;
+  showName();
   dirty = true;
   if (!failed) status.textContent = '保存中…';
   if (!timer) timer = setTimeout(save, SAVE_DELAY);
@@ -68,6 +77,7 @@ async function writeCurrent() {
       current.id = draft.id;
       history.replaceState(null, '', `#/d/${draft.id}`);
       setTitle(draft.title);
+      showName();
       toast('別の画面でも同じ下書きが編集されていたため、こちらの内容は別の下書きとして保存しました。');
     }
     failed = false;
@@ -140,6 +150,35 @@ async function changeDeleted(id, deleted, name) {
 
 $('#new').addEventListener('click', () => { location.hash = `#/d/${newId()}`; });
 
+/* ---------- 書き出し ---------- */
+$('#export-menu').addEventListener('click', async (event) => {
+  const kind = event.target.closest('button')?.dataset.export;
+  if (!kind) return;
+  $('#export-menu').hidePopover();
+  await settle();
+  const draft = readDraft();
+  if (draft.empty) {
+    toast('まだ何も書かれていません。');
+    return;
+  }
+  try {
+    if (kind === 'pdf') {
+      await printDraft();
+      return;
+    }
+    if (kind === 'text') {
+      toast(`「${exportText(draft)}」を書き出しました。`);
+      return;
+    }
+    toast('Wordファイルを作っています…');
+    const { name, missing } = await exportWord(draft);
+    toast(`「${name}」を書き出しました。${missing ? `見つからなかった画像${missing}枚は入っていません。` : ''}`);
+  } catch (error) {
+    console.error(error);
+    toast('書き出せませんでした。初めてWordで書き出すときは、ネットにつながっているか確認してください。');
+  }
+});
+
 /* ---------- 画面の切り替え ---------- */
 let cameFromList = false;
 
@@ -162,6 +201,7 @@ async function openDraft(id) {
   listView.hidden = true;
   editView.hidden = false;
   showDraft(stored ?? { title: '', body: [] });
+  showName();
   current = { id, rev: stored?.rev ?? null, createdAt: stored?.createdAt ?? Date.now() };
   status.textContent = stored ? '保存済み' : '';
   if (!stored) focusTitle();
@@ -171,6 +211,7 @@ async function showList() {
   current = null;
   editView.hidden = true;
   listView.hidden = false;
+  document.title = '下書きエディタ';
   await renderList();
 }
 
@@ -208,6 +249,7 @@ channel?.addEventListener('message', async ({ data }) => {
   const stored = await getDraft(opened.id);
   if (current !== opened || dirty || isComposing() || !stored || stored.deletedAt || stored.rev === opened.rev) return;
   showDraft(stored, { keepPlace: true });
+  showName();
   opened.rev = stored.rev;
 });
 

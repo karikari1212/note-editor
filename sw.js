@@ -1,7 +1,7 @@
 /* オフラインでも開けるように、アプリのファイルを端末に置く。文章と画像はここでは扱わない */
 const CACHE = 'note-editor-files';
 const FILES = [
-  './', 'app.css', 'app.js', 'editor.js', 'images.js', 'storage.js', 'manifest.webmanifest',
+  './', 'app.css', 'app.js', 'editor.js', 'export.js', 'images.js', 'storage.js', 'manifest.webmanifest',
   'vendor/quill.js', 'vendor/quill.snow.css', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 const PATIENCE = 4000; // 電波が弱いときに、端末内のファイルへ切り替えるまでの時間
@@ -12,6 +12,8 @@ self.addEventListener('install', (event) => {
     await cache.addAll(FILES.map((file) => new Request(file, { cache: 'reload' })));
     await self.skipWaiting();
   })());
+  // Word 用の部品は大きいので、取れなくてもアプリの準備は止めない
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.add('vendor/docx.iife.js')).catch(() => {}));
 });
 
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
