@@ -149,7 +149,7 @@ function findShortcut({ code, key, altKey, shiftKey }) {
   if (altKey && !shiftKey) {
     if (key === '\\' || key === '¥' || code === 'IntlYen') return () => toggle('code-block');
     return {
-      Digit0: toParagraph,
+      Digit1: toParagraph, // note は 0 だが、本人の希望で 1
       Digit2: () => toggle('header', 2),
       Digit3: () => toggle('header', 3),
     }[code];
