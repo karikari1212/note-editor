@@ -25,6 +25,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 #body .ql-editor > :first-child { margin-top: 0; }
 #body .ql-editor blockquote { margin: 0; padding: 4px 0 4px 16px; border-left: 3px solid var(--muted); color: var(--muted); }
 #body .ql-editor blockquote + :not(blockquote) { margin-top: .8em; }
+#body .ql-editor hr { margin: 1.8em auto; width: 100%; border: 0; border-top: 1px solid var(--line); }
+#body .ql-editor ol { padding-left: 0; }
+#body .ql-editor .ql-code-block-container { padding: 12px 14px; border-radius: 6px; background: var(--active); color: inherit; font: 14px/1.7 Consolas, "Roboto Mono", monospace; }
 #body .ql-editor.ql-blank::before { left: 0; right: 0; font-style: normal; color: var(--muted); opacity: .7; }
 /* 変換中は Quill がまだ「空」と判断するため、案内文が重ならないように隠す */
 #body.composing .ql-editor.ql-blank::before { display: none; }

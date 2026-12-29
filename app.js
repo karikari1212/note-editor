@@ -6,10 +6,24 @@ const title = $('#title');
 const toolbar = $('#toolbar');
 const bodyBox = $('#body');
 
+/* 区切り線 */
+const BlockEmbed = Quill.import('blots/block/embed');
+class Divider extends BlockEmbed {
+  static blotName = 'divider';
+  static tagName = 'hr';
+}
+Quill.register({ 'formats/divider': Divider });
+const Delta = Quill.import('delta');
+
 const quill = new Quill(bodyBox, {
   placeholder: '本文を書く',
-  formats: ['header', 'bold', 'blockquote'],
-  modules: { toolbar: false, history: { delay: 800, userOnly: true } },
+  formats: ['header', 'bold', 'strike', 'blockquote', 'list', 'indent', 'align', 'code-block', 'divider'],
+  modules: {
+    toolbar: false,
+    history: { delay: 800, userOnly: true },
+    // リストへの自動変換は下の Markdown 処理にまとめる（スマホではキー入力として届かないため）
+    keyboard: { bindings: { 'list autofill': false } },
+  },
 });
 const editor = quill.root;
 editor.setAttribute('role', 'textbox');
@@ -76,20 +90,31 @@ function updateToolbar() {
   }
 }
 
+/* 書式の変更だけを1回で元に戻せるように、前後の入力と区切る */
+function asOneStep(change) {
+  quill.history.cutoff();
+  change();
+  // 階層はリスト専用。リストでなくなったら字下げを残さない
+  const { list, indent } = quill.getFormat();
+  if (indent && !list) quill.format('indent', false, 'user');
+  quill.history.cutoff();
+  updateToolbar();
+}
+
+function toggle(format, value = true) {
+  const current = quill.getFormat()[format];
+  asOneStep(() => quill.format(format, current === value ? false : value, 'user'));
+}
+
 function press(button) {
   quill.focus();
   const { action, format, value } = button.dataset;
   if (action) {
     quill.history[action]();
+    updateToolbar();
   } else {
-    const current = quill.getFormat()[format];
-    const next = value ? Number(value) : true;
-    // 書式の変更だけを1回で元に戻せるように、前後の入力と区切る
-    quill.history.cutoff();
-    quill.format(format, current === next ? false : next, 'user');
-    quill.history.cutoff();
+    toggle(format, value ? Number(value) : true);
   }
-  updateToolbar();
 }
 
 // ボタンに触れてもフォーカスを移さず、キーボードを閉じさせない
@@ -104,6 +129,115 @@ toolbar.addEventListener('click', (event) => {
 
 editor.addEventListener('focus', () => { bodyActive = true; updateToolbar(); });
 quill.on('editor-change', updateToolbar);
+
+/* ---------- キーボードショートカット（note に合わせる） ---------- */
+function toParagraph() {
+  asOneStep(() => {
+    // 付いていない書式を外すと、空の操作が直前の履歴と混ざるので避ける
+    const current = quill.getFormat();
+    for (const format of ['header', 'blockquote', 'list', 'code-block']) {
+      if (current[format]) quill.format(format, false, 'user');
+    }
+  });
+}
+function changeIndent(step) {
+  if (quill.getFormat().list) asOneStep(() => quill.format('indent', step, 'user'));
+}
+
+// 数字と英字は配列に左右されない code、記号は日本語配列でも合うように key で見る
+function findShortcut({ code, key, altKey, shiftKey }) {
+  if (altKey && !shiftKey) {
+    if (key === '\\' || key === '¥' || code === 'IntlYen') return () => toggle('code-block');
+    return {
+      Digit0: toParagraph,
+      Digit2: () => toggle('header', 2),
+      Digit3: () => toggle('header', 3),
+    }[code];
+  }
+  if (shiftKey && !altKey) {
+    return {
+      Period: () => toggle('blockquote'),
+      KeyX: () => toggle('strike'),
+      KeyE: () => asOneStep(() => quill.format('align', 'center', 'user')),
+      KeyL: () => asOneStep(() => quill.format('align', false, 'user')),
+      Digit7: () => toggle('list', 'ordered'),
+      Digit8: () => toggle('list', 'bullet'),
+    }[code];
+  }
+  if (!altKey && !shiftKey) {
+    if (key === ']') return () => changeIndent('+1');
+    if (key === '[') return () => changeIndent('-1');
+    if (code === 'KeyY') return () => { quill.history.redo(); updateToolbar(); };
+  }
+  return undefined;
+}
+
+editor.addEventListener('keydown', (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.isComposing) return;
+  const run = findShortcut(event);
+  if (!run) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  run();
+}, true);
+
+/* ---------- Markdown の記号で書式を付ける（note に合わせる） ---------- */
+const LINE_MARKS = {
+  '## ': ['header', 2],
+  '### ': ['header', 3],
+  '> ': ['blockquote', true],
+  '- ': ['list', 'bullet'],
+  '1. ': ['list', 'ordered'],
+  '```': ['code-block', true],
+};
+const INLINE_MARK = /(\*\*|__|~~)(?!\s)((?:(?!\1).)+)(?<!\s)\1 $/;
+
+function applyMarkdown() {
+  const range = quill.getSelection();
+  if (!range || range.length) return;
+  const [line] = quill.getLine(range.index);
+  if (!line || quill.getFormat(range)['code-block']) return;
+  const start = quill.getIndex(line);
+  const before = quill.getText(start, range.index - start);
+
+  if (LINE_MARKS[before]) {
+    const [format, value] = LINE_MARKS[before];
+    asOneStep(() => {
+      quill.deleteText(start, before.length, 'user');
+      quill.formatLine(start, 1, format, value, 'user');
+      quill.setSelection(start, 0, 'user');
+    });
+    return;
+  }
+  if (before === '---' && line.length() === 4) {
+    asOneStep(() => {
+      quill.updateContents(new Delta().retain(start).delete(3).insert({ divider: true }), 'user');
+      quill.setSelection(start + 1, 0, 'user');
+    });
+    return;
+  }
+  const match = before.match(INLINE_MARK);
+  if (match) {
+    const [, mark, text] = match;
+    const format = mark === '~~' ? 'strike' : 'bold';
+    const from = start + match.index;
+    asOneStep(() => {
+      quill.updateContents(
+        new Delta().retain(from).delete(2).retain(text.length, { [format]: true }).delete(3),
+        'user',
+      );
+      quill.setSelection(from + text.length, 0, 'user');
+      quill.format(format, false, 'user'); // 続きは普通の文字で書く
+    });
+  }
+}
+
+quill.on('text-change', (delta, _old, source) => {
+  // 「元に戻す」で記号が戻ったときは、もう一度変換しない
+  if (source !== 'user' || quill.history.ignoreChange) return;
+  const typed = delta.ops.find((op) => typeof op.insert === 'string')?.insert;
+  if (typed && !typed.includes('\n') && /[ \-`]$/.test(typed)) queueMicrotask(applyMarkdown);
+});
 
 /* ---------- タイトル ---------- */
 function growTitle() {
