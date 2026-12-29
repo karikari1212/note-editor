@@ -18,13 +18,15 @@ self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim(
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== location.origin) return;
+  const key = url.origin + url.pathname; // 「?v=数字」は外し、ファイルごとに最新の1つだけを持つ
 
   // つながるときは最新を取り、端末内の分も更新する
   const fresh = fetch(request.url, { cache: 'no-cache' }).then(async (response) => {
     if (response.ok) {
       const cache = await caches.open(CACHE);
-      await cache.put(request.url, response.clone());
+      await cache.put(key, response.clone());
     }
     return response;
   });
@@ -34,7 +36,7 @@ self.addEventListener('fetch', (event) => {
     const waited = new Promise((resolve) => { setTimeout(resolve, PATIENCE); });
     const response = await Promise.race([fresh, waited]).catch(() => null);
     if (response) return response;
-    const stored = await caches.match(request.url, { ignoreSearch: true });
+    const stored = await caches.match(key);
     return stored ?? fresh;
   })());
 });

@@ -28,7 +28,9 @@ setNotifier(toast);
 /* ---------- 自動保存 ---------- */
 const SAVE_DELAY = 600;
 const RETRY_DELAY = 5000;
-const channel = new BroadcastChannel('note-editor'); // ほかのタブやウィンドウへの連絡
+// ほかのタブやウィンドウへの連絡。ブラウザの保護機能で使えなくても、編集と保存は続けられるようにする
+let channel = null;
+try { channel = new BroadcastChannel('note-editor'); } catch (error) { console.warn(error); }
 
 let current = null; // 開いている下書き { id, rev, createdAt }
 let dirty = false;
@@ -60,7 +62,7 @@ async function writeCurrent() {
   }
   try {
     const { draft, clash } = await saveDraft({ id: current.id, createdAt: current.createdAt, ...content }, current.rev);
-    if (!current.rev) navigator.storage?.persist?.(); // 空き容量が減っても消されにくくする
+    if (!current.rev) navigator.storage?.persist?.().catch(() => {}); // 空き容量が減っても消されにくくする
     current.rev = draft.rev;
     if (clash) {
       current.id = draft.id;
@@ -69,7 +71,7 @@ async function writeCurrent() {
       toast('別の画面でも同じ下書きが編集されていたため、こちらの内容は別の下書きとして保存しました。');
     }
     failed = false;
-    channel.postMessage({ id: draft.id });
+    channel?.postMessage({ id: draft.id });
     if (!dirty) status.textContent = '保存済み';
   } catch (error) {
     console.error(error);
@@ -127,7 +129,7 @@ async function renderList() {
 async function changeDeleted(id, deleted, name) {
   try {
     await setDeleted(id, deleted);
-    channel.postMessage({ id });
+    channel?.postMessage({ id });
     await renderList();
     if (deleted) toast(`「${name}」を削除しました`, { label: '元に戻す', run: () => changeDeleted(id, false, name) });
   } catch (error) {
@@ -199,7 +201,7 @@ function queueRoute() { routing = routing.then(route); return routing; }
 window.addEventListener('hashchange', queueRoute);
 
 /* 別のタブで保存されたら、こちらに未保存の変更がないときだけ取り込む */
-channel.addEventListener('message', async ({ data }) => {
+channel?.addEventListener('message', async ({ data }) => {
   if (!listView.hidden) { renderList(); return; }
   const opened = current;
   if (!opened || data.id !== opened.id) return;
@@ -219,4 +221,5 @@ window.addEventListener('drop', (event) => {
 });
 
 queueRoute().then(cleanUp).catch(console.error);
-navigator.serviceWorker?.register('sw.js').catch(console.error);
+// オフライン用。使えない設定のブラウザでは、参照しただけでエラーになることがある
+try { navigator.serviceWorker?.register('sw.js').catch(console.warn); } catch (error) { console.warn(error); }

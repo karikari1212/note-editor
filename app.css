@@ -15,6 +15,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 svg { display: block; width: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 button { font-family: var(--font); color: inherit; cursor: pointer; }
 
+#boot { padding: 48px 24px; text-align: center; font-size: 15px; line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; }
+#list-view:not([hidden]) ~ #boot, #edit-view:not([hidden]) ~ #boot { display: none; }
+#boot-reload { height: 40px; padding: 0 18px; border: 1px solid currentColor; border-radius: 20px; background: transparent; font-size: 14px; }
+
 .bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: env(safe-area-inset-top) max(16px, calc((100% - 640px) / 2)) 0; border-bottom: 1px solid var(--line); }
 .bar h1 { margin: 0; font-size: 18px; }
 #new { height: 40px; padding: 0 18px; border: 0; border-radius: 20px; background: var(--text); color: var(--bg); font-size: 14px; font-weight: 600; }
