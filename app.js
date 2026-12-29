@@ -1,262 +1,222 @@
-'use strict';
+/* 画面の切り替え、自動保存、下書き一覧 */
+import {
+  addImages, focusTitle, isComposing, onEdit, readDraft, setNotifier, setTitle, settle, showDraft,
+} from './editor.js';
+import { cleanUp, getDraft, listDrafts, newId, saveDraft, setDeleted } from './storage.js';
 
 const $ = (selector) => document.querySelector(selector);
-const app = $('#app');
-const title = $('#title');
-const toolbar = $('#toolbar');
-const bodyBox = $('#body');
+const listView = $('#list-view');
+const editView = $('#edit-view');
+const status = $('#status');
 
-/* 区切り線 */
-const BlockEmbed = Quill.import('blots/block/embed');
-class Divider extends BlockEmbed {
-  static blotName = 'divider';
-  static tagName = 'hr';
-}
-Quill.register({ 'formats/divider': Divider });
-const Delta = Quill.import('delta');
-
-const quill = new Quill(bodyBox, {
-  placeholder: '本文を書く',
-  formats: ['header', 'bold', 'strike', 'blockquote', 'list', 'indent', 'align', 'code-block', 'divider'],
-  modules: {
-    toolbar: false,
-    history: { delay: 800, userOnly: true },
-    // リストへの自動変換は下の Markdown 処理にまとめる（スマホではキー入力として届かないため）
-    keyboard: { bindings: { 'list autofill': false } },
-  },
-});
-const editor = quill.root;
-editor.setAttribute('role', 'textbox');
-editor.setAttribute('aria-multiline', 'true');
-editor.setAttribute('aria-label', '本文');
-
-/* ---------- キーボードを除いた表示領域に画面を合わせる ---------- */
-const viewport = window.visualViewport;
-function fitViewport() {
-  if (!viewport || viewport.scale > 1.01) return; // 拡大表示中は動かさない
-  app.style.setProperty('--top', `${viewport.offsetTop}px`);
-  app.style.setProperty('--height', `${viewport.height}px`);
-}
-function onViewportResize() {
-  fitViewport();
-  // キーボードが出たあと、カーソルが隠れないようにする
-  if (quill.hasFocus() && !composing) requestAnimationFrame(() => quill.scrollSelectionIntoView());
-}
-if (viewport) {
-  viewport.addEventListener('resize', onViewportResize);
-  viewport.addEventListener('scroll', fitViewport);
-}
-
-/* ---------- 日本語の変換中かどうか ---------- */
-let composing = false;
-let pending = null;
-editor.addEventListener('compositionstart', () => {
-  composing = true;
-  bodyBox.classList.add('composing');
-});
-editor.addEventListener('compositionend', () => {
-  composing = false;
-  // Quill が確定した文字を取り込んでから続きを行う
-  setTimeout(() => {
-    if (!composing) bodyBox.classList.remove('composing');
-    const action = pending;
-    pending = null;
-    if (action) action();
-  });
-});
-
-/* 変換中にボタンが押されたら、先に文字を確定させてから書式を変える */
-function afterComposition(action) {
-  if (!composing) return action();
-  pending = action;
-  editor.blur();
-  editor.focus({ preventScroll: true });
-}
-
-/* ---------- ツールバー ---------- */
-let bodyActive = false; // 最後に触ったのが本文か
-const buttons = [...toolbar.querySelectorAll('button')];
-
-function updateToolbar() {
-  const range = bodyActive ? quill.getSelection() : null;
-  const formats = range ? quill.getFormat(range) : {};
-  for (const button of buttons) {
-    button.setAttribute('aria-disabled', String(!bodyActive));
-    const { format, value } = button.dataset;
-    if (format) {
-      const on = value ? formats[format] === Number(value) : Boolean(formats[format]);
-      button.setAttribute('aria-pressed', String(on));
-    }
-  }
-}
-
-/* 書式の変更だけを1回で元に戻せるように、前後の入力と区切る */
-function asOneStep(change) {
-  quill.history.cutoff();
-  change();
-  // 階層はリスト専用。リストでなくなったら字下げを残さない
-  const { list, indent } = quill.getFormat();
-  if (indent && !list) quill.format('indent', false, 'user');
-  quill.history.cutoff();
-  updateToolbar();
-}
-
-function toggle(format, value = true) {
-  const current = quill.getFormat()[format];
-  asOneStep(() => quill.format(format, current === value ? false : value, 'user'));
-}
-
-function press(button) {
-  quill.focus();
-  const { action, format, value } = button.dataset;
+/* ---------- お知らせ ---------- */
+let toastTimer = 0;
+function toast(message, action) {
+  $('#toast-text').textContent = message;
+  const button = $('#toast-action');
+  button.hidden = !action;
   if (action) {
-    quill.history[action]();
-    updateToolbar();
-  } else {
-    toggle(format, value ? Number(value) : true);
+    button.textContent = action.label;
+    button.onclick = () => { $('#toast').hidden = true; action.run(); };
+  }
+  $('#toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 8000);
+}
+setNotifier(toast);
+
+/* ---------- 自動保存 ---------- */
+const SAVE_DELAY = 600;
+const RETRY_DELAY = 5000;
+const channel = new BroadcastChannel('note-editor'); // ほかのタブやウィンドウへの連絡
+
+let current = null; // 開いている下書き { id, rev, createdAt }
+let dirty = false;
+let failed = false;
+let timer = 0;
+let saving = Promise.resolve();
+
+function markDirty() {
+  if (!current) return;
+  dirty = true;
+  if (!failed) status.textContent = '保存中…';
+  if (!timer) timer = setTimeout(save, SAVE_DELAY);
+}
+
+function save() {
+  clearTimeout(timer);
+  timer = 0;
+  saving = saving.then(writeCurrent);
+  return saving;
+}
+
+async function writeCurrent() {
+  if (!dirty || !current) return;
+  const { empty, ...content } = readDraft();
+  dirty = false;
+  if (empty && !current.rev) { // 何も書いていない新規の下書きは残さない
+    status.textContent = '';
+    return;
+  }
+  try {
+    const { draft, clash } = await saveDraft({ id: current.id, createdAt: current.createdAt, ...content }, current.rev);
+    if (!current.rev) navigator.storage?.persist?.(); // 空き容量が減っても消されにくくする
+    current.rev = draft.rev;
+    if (clash) {
+      current.id = draft.id;
+      history.replaceState(null, '', `#/d/${draft.id}`);
+      setTitle(draft.title);
+      toast('別の画面でも同じ下書きが編集されていたため、こちらの内容は別の下書きとして保存しました。');
+    }
+    failed = false;
+    channel.postMessage({ id: draft.id });
+    if (!dirty) status.textContent = '保存済み';
+  } catch (error) {
+    console.error(error);
+    dirty = true;
+    if (!failed) toast('保存できませんでした。端末の空き容量を確認してください。この画面を閉じずにお待ちください。');
+    failed = true;
+    status.textContent = '保存できていません';
+    if (!timer) timer = setTimeout(save, RETRY_DELAY);
   }
 }
 
-// ボタンに触れてもフォーカスを移さず、キーボードを閉じさせない
-for (const type of ['pointerdown', 'mousedown']) {
-  toolbar.addEventListener(type, (event) => event.preventDefault());
-}
-toolbar.addEventListener('click', (event) => {
-  const button = event.target.closest('button');
-  if (!button || button.getAttribute('aria-disabled') === 'true') return;
-  afterComposition(() => press(button));
+onEdit(markDirty);
+document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+window.addEventListener('pagehide', save);
+window.addEventListener('beforeunload', (event) => { if (failed && dirty) event.preventDefault(); });
+window.addEventListener('keydown', (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.code !== 'KeyS') return;
+  event.preventDefault();
+  if (current) save();
 });
 
-editor.addEventListener('focus', () => { bodyActive = true; updateToolbar(); });
-quill.on('editor-change', updateToolbar);
-
-/* ---------- キーボードショートカット（note に合わせる） ---------- */
-function toParagraph() {
-  asOneStep(() => {
-    // 付いていない書式を外すと、空の操作が直前の履歴と混ざるので避ける
-    const current = quill.getFormat();
-    for (const format of ['header', 'blockquote', 'list', 'code-block']) {
-      if (current[format]) quill.format(format, false, 'user');
-    }
+/* ---------- 下書き一覧 ---------- */
+function formatDate(time) {
+  const date = new Date(time);
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleString('ja-JP', {
+    year: sameYear ? undefined : 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit',
   });
 }
-function changeIndent(step) {
-  if (quill.getFormat().list) asOneStep(() => quill.format('indent', step, 'user'));
+
+function makeRow(draft) {
+  const row = $('#row').content.firstElementChild.cloneNode(true);
+  const name = draft.title || '無題';
+  row.querySelector('a').href = `#/d/${draft.id}`;
+  row.querySelector('.row-title').textContent = name;
+  row.querySelector('.row-preview').textContent = draft.preview;
+  row.querySelector('time').textContent = formatDate(draft.updatedAt);
+  const remove = row.querySelector('button');
+  remove.setAttribute('aria-label', `「${name}」を削除`);
+  remove.addEventListener('click', () => changeDeleted(draft.id, true, name));
+  return row;
 }
 
-// 数字と英字は配列に左右されない code、記号は日本語配列でも合うように key で見る
-function findShortcut({ code, key, altKey, shiftKey }) {
-  if (altKey && !shiftKey) {
-    if (key === '\\' || key === '¥' || code === 'IntlYen') return () => toggle('code-block');
-    return {
-      Digit1: toParagraph, // note は 0 だが、本人の希望で 1
-      Digit2: () => toggle('header', 2),
-      Digit3: () => toggle('header', 3),
-    }[code];
+async function renderList() {
+  try {
+    const drafts = await listDrafts();
+    $('#drafts').replaceChildren(...drafts.map(makeRow));
+    $('#no-drafts').hidden = drafts.length > 0;
+  } catch (error) {
+    console.error(error);
+    toast('下書きを読み込めませんでした。ブラウザのプライベートモードでは保存できないことがあります。');
   }
-  if (shiftKey && !altKey) {
-    return {
-      Period: () => toggle('blockquote'),
-      KeyX: () => toggle('strike'),
-      KeyE: () => asOneStep(() => quill.format('align', 'center', 'user')),
-      KeyL: () => asOneStep(() => quill.format('align', false, 'user')),
-      Digit7: () => toggle('list', 'ordered'),
-      Digit8: () => toggle('list', 'bullet'),
-    }[code];
-  }
-  if (!altKey && !shiftKey) {
-    if (key === ']') return () => changeIndent('+1');
-    if (key === '[') return () => changeIndent('-1');
-    if (code === 'KeyY') return () => { quill.history.redo(); updateToolbar(); };
-  }
-  return undefined;
 }
 
-editor.addEventListener('keydown', (event) => {
-  if (!(event.ctrlKey || event.metaKey) || event.isComposing) return;
-  const run = findShortcut(event);
-  if (!run) return;
+async function changeDeleted(id, deleted, name) {
+  try {
+    await setDeleted(id, deleted);
+    channel.postMessage({ id });
+    await renderList();
+    if (deleted) toast(`「${name}」を削除しました`, { label: '元に戻す', run: () => changeDeleted(id, false, name) });
+  } catch (error) {
+    console.error(error);
+    toast(deleted ? '削除できませんでした。' : '元に戻せませんでした。');
+  }
+}
+
+$('#new').addEventListener('click', () => { location.hash = `#/d/${newId()}`; });
+
+/* ---------- 画面の切り替え ---------- */
+let cameFromList = false;
+
+// 一覧から来たときは履歴を戻る。端末の「戻る」で編集画面に戻ってしまうのを防ぐ
+$('#back').addEventListener('click', (event) => {
+  if (!cameFromList) return;
   event.preventDefault();
-  event.stopImmediatePropagation();
-  run();
-}, true);
+  history.back();
+});
 
-/* ---------- Markdown の記号で書式を付ける（note に合わせる） ---------- */
-const LINE_MARKS = {
-  '## ': ['header', 2],
-  '### ': ['header', 3],
-  '> ': ['blockquote', true],
-  '- ': ['list', 'bullet'],
-  '1. ': ['list', 'ordered'],
-  '```': ['code-block', true],
-};
-const INLINE_MARK = /(\*\*|__|~~)(?!\s)((?:(?!\1).)+)(?<!\s)\1 $/;
-
-function applyMarkdown() {
-  const range = quill.getSelection();
-  if (!range || range.length) return;
-  const [line] = quill.getLine(range.index);
-  if (!line || quill.getFormat(range)['code-block']) return;
-  const start = quill.getIndex(line);
-  const before = quill.getText(start, range.index - start);
-
-  if (LINE_MARKS[before]) {
-    const [format, value] = LINE_MARKS[before];
-    asOneStep(() => {
-      quill.deleteText(start, before.length, 'user');
-      quill.formatLine(start, 1, format, value, 'user');
-      quill.setSelection(start, 0, 'user');
-    });
+async function openDraft(id) {
+  const stored = await getDraft(id);
+  if (stored?.deletedAt) {
+    toast('この下書きは削除されています。');
+    history.replaceState(null, '', '#');
+    await showList();
     return;
   }
-  if (before === '---' && line.length() === 4) {
-    asOneStep(() => {
-      quill.updateContents(new Delta().retain(start).delete(3).insert({ divider: true }), 'user');
-      quill.setSelection(start + 1, 0, 'user');
-    });
-    return;
+  cameFromList = !listView.hidden;
+  listView.hidden = true;
+  editView.hidden = false;
+  showDraft(stored ?? { title: '', body: [] });
+  current = { id, rev: stored?.rev ?? null, createdAt: stored?.createdAt ?? Date.now() };
+  status.textContent = stored ? '保存済み' : '';
+  if (!stored) focusTitle();
+}
+
+async function showList() {
+  current = null;
+  editView.hidden = true;
+  listView.hidden = false;
+  await renderList();
+}
+
+async function route() {
+  const id = location.hash.match(/^#\/d\/([\w-]+)$/)?.[1];
+  if (current) {
+    if (id === current.id) return;
+    await settle();
+    await save();
+    if (dirty) { // 保存できないまま移ると消えるので、元の画面にとどまる
+      history.replaceState(null, '', `#/d/${current.id}`);
+      toast('まだ保存できていないため、この画面を開いたままにしています。');
+      return;
+    }
+    current = null;
   }
-  const match = before.match(INLINE_MARK);
-  if (match) {
-    const [, mark, text] = match;
-    const format = mark === '~~' ? 'strike' : 'bold';
-    const from = start + match.index;
-    asOneStep(() => {
-      quill.updateContents(
-        new Delta().retain(from).delete(2).retain(text.length, { [format]: true }).delete(3),
-        'user',
-      );
-      quill.setSelection(from + text.length, 0, 'user');
-      quill.format(format, false, 'user'); // 続きは普通の文字で書く
-    });
+  try {
+    await (id ? openDraft(id) : showList());
+  } catch (error) {
+    console.error(error);
+    toast('下書きを開けませんでした。');
+    await showList();
   }
 }
 
-quill.on('text-change', (delta, _old, source) => {
-  // 「元に戻す」で記号が戻ったときは、もう一度変換しない
-  if (source !== 'user' || quill.history.ignoreChange) return;
-  const typed = delta.ops.find((op) => typeof op.insert === 'string')?.insert;
-  if (typed && !typed.includes('\n') && /[ \-`]$/.test(typed)) queueMicrotask(applyMarkdown);
+let routing = Promise.resolve();
+function queueRoute() { routing = routing.then(route); return routing; }
+window.addEventListener('hashchange', queueRoute);
+
+/* 別のタブで保存されたら、こちらに未保存の変更がないときだけ取り込む */
+channel.addEventListener('message', async ({ data }) => {
+  if (!listView.hidden) { renderList(); return; }
+  const opened = current;
+  if (!opened || data.id !== opened.id) return;
+  const stored = await getDraft(opened.id);
+  if (current !== opened || dirty || isComposing() || !stored || stored.deletedAt || stored.rev === opened.rev) return;
+  showDraft(stored, { keepPlace: true });
+  opened.rev = stored.rev;
 });
 
-/* ---------- タイトル ---------- */
-function growTitle() {
-  title.style.height = 'auto';
-  title.style.height = `${title.scrollHeight}px`;
-}
-title.addEventListener('focus', () => { bodyActive = false; updateToolbar(); });
-title.addEventListener('input', (event) => {
-  if (!event.isComposing && /[\r\n]/.test(title.value)) title.value = title.value.replace(/[\r\n]+/g, ' ');
-  growTitle();
-});
-title.addEventListener('keydown', (event) => {
-  // 変換を確定する Enter（keyCode 229）では移動しない
-  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+/* 画像を画面のどこに落としても、ページが画像に切り替わらないようにする */
+const hasFiles = (event) => event.dataTransfer?.types.includes('Files');
+window.addEventListener('dragover', (event) => { if (hasFiles(event)) event.preventDefault(); });
+window.addEventListener('drop', (event) => {
+  if (!hasFiles(event) || event.defaultPrevented) return;
   event.preventDefault();
-  quill.setSelection(0, 0, 'user');
+  if (current) addImages([...event.dataTransfer.files].filter((file) => file.type.startsWith('image/')));
 });
-window.addEventListener('resize', growTitle);
 
-fitViewport();
-growTitle();
-updateToolbar();
+queueRoute().then(cleanUp).catch(console.error);
+navigator.serviceWorker?.register('sw.js').catch(console.error);
