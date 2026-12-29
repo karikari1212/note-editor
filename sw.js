@@ -1,7 +1,7 @@
 /* オフラインでも開けるように、アプリのファイルを端末に置く。文章と画像はここでは扱わない */
 const CACHE = 'note-editor-files';
 const FILES = [
-  './', 'app.css', 'app.js', 'editor.js', 'export.js', 'images.js', 'storage.js', 'manifest.webmanifest',
+  './', 'app.css', 'app.js', 'config.js', 'drive.js', 'sync.js', 'sync-view.js', 'editor.js', 'export.js', 'images.js', 'storage.js', 'manifest.webmanifest',
   'vendor/quill.js', 'vendor/quill.snow.css', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 const PATIENCE = 4000; // 電波が弱いときに、端末内のファイルへ切り替えるまでの時間

@@ -11,14 +11,18 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="vendor/quill.snow.css">
-<link rel="stylesheet" href="app.css?v=5">
+<link rel="stylesheet" href="app.css?v=6">
 <!-- 公開するたびに v の数字を全部そろえて上げる。前の版のファイルと混ざると画面が出なくなるため -->
 <script type="importmap">
 { "imports": {
-  "./editor.js": "./editor.js?v=5",
-  "./export.js": "./export.js?v=5",
-  "./images.js": "./images.js?v=5",
-  "./storage.js": "./storage.js?v=5"
+  "./config.js": "./config.js?v=6",
+  "./drive.js": "./drive.js?v=6",
+  "./editor.js": "./editor.js?v=6",
+  "./export.js": "./export.js?v=6",
+  "./images.js": "./images.js?v=6",
+  "./storage.js": "./storage.js?v=6",
+  "./sync.js": "./sync.js?v=6",
+  "./sync-view.js": "./sync-view.js?v=6"
 } }
 </script>
 </head>
@@ -32,7 +36,13 @@
     <div class="list-scroll">
       <p id="no-drafts" hidden>まだ下書きがありません。「新しく書く」から始められます。</p>
       <ul id="drafts"></ul>
-      <p class="note">下書きはこの端末のブラウザ内だけに保存されます。ブラウザの「サイトデータの削除」をすると消えます。</p>
+      <div id="sync" hidden>
+        <p id="sync-text" role="status"></p>
+        <button type="button" id="sync-login"></button>
+        <button type="button" id="sync-now">今すぐ同期</button>
+        <button type="button" id="sync-stop">同期をやめる</button>
+      </div>
+      <p class="note" id="local-only">下書きはこの端末のブラウザ内だけに保存されます。ブラウザの「サイトデータの削除」をすると消えます。</p>
     </div>
   </section>
 
@@ -123,6 +133,6 @@
 </template>
 
 <script src="vendor/quill.js"></script>
-<script type="module" src="app.js?v=5"></script>
+<script type="module" src="app.js?v=6"></script>
 </body>
 </html>

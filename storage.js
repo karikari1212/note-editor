@@ -34,11 +34,15 @@ async function run(stores, mode, work) {
 export const newId = () => crypto.randomUUID();
 
 /* ---------- 下書き ---------- */
-export async function listDrafts() {
-  const drafts = await run('drafts', 'readonly', (tx, done) => {
+/* 削除の印だけになったものも含む */
+export function allDrafts() {
+  return run('drafts', 'readonly', (tx, done) => {
     tx.objectStore('drafts').getAll().onsuccess = (event) => done(event.target.result);
   });
-  return drafts.filter((draft) => !draft.deletedAt).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function listDrafts() {
+  return (await allDrafts()).filter((draft) => !draft.deletedAt).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export function getDraft(id) {
@@ -66,6 +70,18 @@ export function saveDraft(draft, baseRev) {
   });
 }
 
+/* 別の端末から届いた版を入れる。端末内の版が expectedRev から変わっていたら、入れずに false を返す */
+export function applyDraft(draft, expectedRev) {
+  return run('drafts', 'readwrite', (tx, done) => {
+    const store = tx.objectStore('drafts');
+    store.get(draft.id).onsuccess = (event) => {
+      const same = (event.target.result?.rev ?? null) === expectedRev;
+      if (same) store.put(draft);
+      done(same);
+    };
+  });
+}
+
 export function setDeleted(id, deleted) {
   return run('drafts', 'readwrite', (tx) => {
     const store = tx.objectStore('drafts');
@@ -74,6 +90,7 @@ export function setDeleted(id, deleted) {
       if (!draft) return;
       if (deleted) draft.deletedAt = Date.now();
       else delete draft.deletedAt;
+      draft.rev = newId();
       store.put(draft);
     };
   });
@@ -90,7 +107,7 @@ export function getImage(id) {
   });
 }
 
-/* 削除から時間がたった下書きと、どの下書きでも使われていない画像を片付ける */
+/* 削除から時間がたった下書きの中身と、どの下書きでも使われていない画像を片付ける */
 export function cleanUp() {
   const now = Date.now();
   const draftLimit = now - 10 * 60 * 1000;
@@ -102,7 +119,8 @@ export function cleanUp() {
       const used = new Set();
       for (const draft of event.target.result) {
         if (draft.deletedAt && draft.deletedAt < draftLimit) {
-          drafts.delete(draft.id);
+          // 削除したことを別の端末にも伝えられるよう、印だけ残す
+          if (draft.body.length || draft.title) drafts.put({ id: draft.id, rev: draft.rev, deletedAt: draft.deletedAt, title: '', body: [] });
           continue;
         }
         for (const op of draft.body) if (op.insert?.image) used.add(op.insert.image.id);

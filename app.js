@@ -4,6 +4,7 @@ import {
 } from './editor.js';
 import { exportText, exportWord, printDraft } from './export.js';
 import { cleanUp, getDraft, listDrafts, newId, saveDraft, setDeleted } from './storage.js';
+import { paused, schedule, startSync, syncNow } from './sync-view.js';
 
 const $ = (selector) => document.querySelector(selector);
 const listView = $('#list-view');
@@ -46,6 +47,9 @@ function showName() {
   $('#print-title').textContent = title;
 }
 
+/* 同期が止まっているときは、この端末にしか保存されていないことを示す */
+const savedText = () => (paused() ? '保存済み（同期は停止中）' : '保存済み');
+
 function markDirty() {
   if (!current) return;
   showName();
@@ -82,7 +86,8 @@ async function writeCurrent() {
     }
     failed = false;
     channel?.postMessage({ id: draft.id });
-    if (!dirty) status.textContent = '保存済み';
+    schedule();
+    if (!dirty) status.textContent = savedText();
   } catch (error) {
     console.error(error);
     dirty = true;
@@ -140,6 +145,7 @@ async function changeDeleted(id, deleted, name) {
   try {
     await setDeleted(id, deleted);
     channel?.postMessage({ id });
+    schedule();
     await renderList();
     if (deleted) toast(`「${name}」を削除しました`, { label: '元に戻す', run: () => changeDeleted(id, false, name) });
   } catch (error) {
@@ -203,7 +209,7 @@ async function openDraft(id) {
   showDraft(stored ?? { title: '', body: [] });
   showName();
   current = { id, rev: stored?.rev ?? null, createdAt: stored?.createdAt ?? Date.now() };
-  status.textContent = stored ? '保存済み' : '';
+  status.textContent = stored ? savedText() : '';
   if (!stored) focusTitle();
 }
 
@@ -241,17 +247,18 @@ let routing = Promise.resolve();
 function queueRoute() { routing = routing.then(route); return routing; }
 window.addEventListener('hashchange', queueRoute);
 
-/* 別のタブで保存されたら、こちらに未保存の変更がないときだけ取り込む */
-channel?.addEventListener('message', async ({ data }) => {
-  if (!listView.hidden) { renderList(); return; }
+/* 別のタブや端末で保存されたら、こちらに未保存の変更がないときだけ取り込む */
+async function refresh(ids) {
+  if (!listView.hidden) { await renderList(); return; }
   const opened = current;
-  if (!opened || data.id !== opened.id) return;
+  if (!opened || !ids.includes(opened.id)) return;
   const stored = await getDraft(opened.id);
   if (current !== opened || dirty || isComposing() || !stored || stored.deletedAt || stored.rev === opened.rev) return;
   showDraft(stored, { keepPlace: true });
   showName();
   opened.rev = stored.rev;
-});
+}
+channel?.addEventListener('message', ({ data }) => { refresh([data.id]).catch(console.error); });
 
 /* 画像を画面のどこに落としても、ページが画像に切り替わらないようにする */
 const hasFiles = (event) => event.dataTransfer?.types.includes('Files');
@@ -262,6 +269,17 @@ window.addEventListener('drop', (event) => {
   if (current) addImages([...event.dataTransfer.files].filter((file) => file.type.startsWith('image/')));
 });
 
-queueRoute().then(cleanUp).catch(console.error);
+// Google から戻ってきたときは URL に結果が付いているので、画面を決める前に片付ける
+try {
+  startSync({
+    toast,
+    save: async () => { if (current) { await settle(); await save(); } },
+    refresh: async (ids) => {
+      for (const id of ids) channel?.postMessage({ id });
+      await refresh(ids);
+    },
+  });
+} catch (error) { console.error(error); }
+queueRoute().then(cleanUp).then(syncNow).catch(console.error);
 // オフライン用。使えない設定のブラウザでは、参照しただけでエラーになることがある
 try { navigator.serviceWorker?.register('sw.js').catch(console.warn); } catch (error) { console.warn(error); }
