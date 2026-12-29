@@ -1,0 +1,52 @@
+:root {
+  --bg: #fff; --text: #222; --muted: #6b6b6b; --line: #e4e4e4; --active: #e9ecef;
+  --font: "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #191919; --text: #e8e8e8; --muted: #a0a0a0; --line: #363636; --active: #3a3a3a; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--font); }
+
+/* 高さと位置は app.js がキーボードを除いた表示領域に合わせる */
+#app { position: fixed; top: var(--top, 0px); left: 0; right: 0; height: var(--height, 100dvh); display: flex; flex-direction: column; }
+#notice { margin: 0; padding: calc(6px + env(safe-area-inset-top)) 16px 6px; font-size: 12px; text-align: center; color: var(--muted); border-bottom: 1px solid var(--line); }
+
+#scroller { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 24px 20px 0; display: flex; flex-direction: column; }
+#title, #body { width: 100%; max-width: 640px; margin-inline: auto; }
+#title { flex: none; display: block; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; background: transparent; color: inherit; font: 700 26px/1.5 var(--font); }
+#title::placeholder { color: var(--muted); opacity: .7; }
+
+#body.ql-container { flex: 1 0 auto; height: auto; margin-top: 20px; font: 400 17px/1.9 var(--font); display: flex; flex-direction: column; }
+#body .ql-editor { flex: 1; height: auto; padding: 0 0 80px; overflow: visible; line-height: 1.9; overflow-wrap: anywhere; caret-color: var(--text); }
+#body .ql-editor > * { margin: 0 0 .6em; }
+#body .ql-editor h2 { font-size: 23px; line-height: 1.5; margin: 1.2em 0 .5em; }
+#body .ql-editor h3 { font-size: 19px; line-height: 1.6; margin: 1.1em 0 .4em; }
+#body .ql-editor > :first-child { margin-top: 0; }
+#body .ql-editor blockquote { margin: 0; padding: 4px 0 4px 16px; border-left: 3px solid var(--muted); color: var(--muted); }
+#body .ql-editor blockquote + :not(blockquote) { margin-top: .8em; }
+#body .ql-editor.ql-blank::before { left: 0; right: 0; font-style: normal; color: var(--muted); opacity: .7; }
+/* 変換中は Quill がまだ「空」と判断するため、案内文が重ならないように隠す */
+#body.composing .ql-editor.ql-blank::before { display: none; }
+
+#toolbar { flex: none; display: flex; align-items: center; gap: 2px; padding: 4px 6px; background: var(--bg); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+#toolbar button { flex: none; min-width: 44px; height: 44px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: 500 13px var(--font); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; }
+#toolbar .bold { font-weight: 800; }
+#toolbar button[aria-pressed="true"] { background: var(--active); }
+#toolbar button[aria-disabled="true"] { opacity: .35; cursor: default; }
+#toolbar button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+#toolbar svg { display: block; margin: auto; width: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.gap { flex: 1; }
+
+/* スマホとタブレット：ツールバーをキーボードのすぐ上に置く */
+@media (max-width: 767px), (pointer: coarse) {
+  #toolbar { order: 2; border-bottom: 0; border-top: 1px solid var(--line); padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
+}
+@media (min-width: 768px) {
+  #toolbar { padding-inline: max(6px, calc((100% - 660px) / 2)); }
+  #scroller { padding-top: 48px; }
+  #title { font-size: 32px; }
+}
+@media (hover: hover) {
+  #toolbar button:not([aria-disabled="true"]):hover { background: var(--active); }
+}
